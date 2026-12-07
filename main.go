@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -136,7 +135,7 @@ func (a *application) page(ctx context.Context, c canvas, i int) error {
 		return err
 	}
 	if hocr == "" {
-		return a.command(ctx, nil, "tesseract", base+".jpg", base, "pdf")
+		return a.command(ctx, nil, "tesseract", base+".jpg", base, "hocr")
 	}
 	data, err = a.request(ctx, http.MethodGet, hocr, nil, nil)
 	if err != nil {
@@ -146,7 +145,7 @@ func (a *application) page(ctx context.Context, c canvas, i int) error {
 	if err != nil {
 		return fmt.Errorf("prepare hOCR: %w", err)
 	}
-	return a.command(ctx, bytes.NewReader(prepared), "hocr2pdf", "-i", base+".jpg", "-o", base+".pdf")
+	return os.WriteFile(base+".hocr", prepared, 0600)
 }
 
 func (a *application) run(ctx context.Context, threads int) error {
@@ -210,20 +209,11 @@ func (a *application) run(ctx context.Context, threads int) error {
 	if len(node.Title) == 0 {
 		return fmt.Errorf("node has no title")
 	}
-	title := strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`, "\n", " ", "\r", " ").Replace(node.Title[0].Value)
-	metadata := filepath.Join(a.temp, "metadata.txt")
-	if err = os.WriteFile(metadata, []byte("[ /Title ("+title+")/DOCINFO pdfmark\n"), 0600); err != nil {
-		return err
-	}
 	output := filepath.Join(a.temp, "ocr.pdf")
-	args := []string{"-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite", "-dPDFA", "-dNOOUTERSAVE", "-dAutoRotatePages=/None", "-sOutputFile=" + output}
-	for i := range pages {
-		args = append(args, filepath.Join(a.temp, fmt.Sprintf("img_%d.pdf", i)))
-	}
-	args = append(args, metadata)
-	if err = a.command(ctx, nil, "gs", args...); err != nil {
+	if err = createPDF(a.temp, output, node.Title[0].Value, len(pages)); err != nil {
 		return err
 	}
+
 	base := *a.node
 	base.Path = path.Dir(path.Dir(base.Path))
 	base.RawQuery, base.Fragment = "", ""

@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,7 +44,7 @@ func TestMixedManifest(t *testing.T) {
 				t.Error("incorrect upload headers")
 			}
 			body, _ := io.ReadAll(r.Body)
-			if string(body) != "merged PDF" {
+			if !bytes.HasPrefix(body, []byte("%PDF")) {
 				t.Errorf("upload = %q", body)
 			}
 			uploaded.Store(true)
@@ -56,42 +55,22 @@ func TestMixedManifest(t *testing.T) {
 	}))
 	defer server.Close()
 	node, _ := url.Parse(server.URL + "/node/123")
-	var tessCalls, gsCalls atomic.Int32
+	var tessCalls atomic.Int32
 	a := application{client: server.Client(), node: node, auth: "test-token", temp: t.TempDir(), scheme: "private", maxWidth: 2000}
-	a.command = func(_ context.Context, input io.Reader, name string, args ...string) error {
-		switch name {
-		case "hocr2pdf":
-			content, err := io.ReadAll(input)
-			if err != nil || !bytes.Contains(content, []byte(`bbox 5 5 50 25`)) {
-				return fmt.Errorf("hOCR not scaled: %q", content)
-			}
-			return os.WriteFile(args[3], []byte("%PDF hocr"), 0600)
-		case "tesseract":
-			tessCalls.Add(1)
-			if !strings.HasSuffix(args[1], "img_1") {
-				return fmt.Errorf("OCR called on wrong page")
-			}
-			return os.WriteFile(args[1]+".pdf", []byte("OCR PDF"), 0600)
-		case "gs":
-			gsCalls.Add(1)
-			first, err := os.ReadFile(filepath.Join(a.temp, "img_0.pdf"))
-			if err != nil || !bytes.HasPrefix(first, []byte("%PDF")) {
-				return fmt.Errorf("hOCR page is not a PDF: %w", err)
-			}
-			if _, err := os.Stat(filepath.Join(a.temp, "img_1.pdf")); err != nil {
-				return err
-			}
-			return os.WriteFile(filepath.Join(a.temp, "ocr.pdf"), []byte("merged PDF"), 0600)
-		default:
-			return fmt.Errorf("unexpected command: %s", name)
+	a.command = func(_ context.Context, _ io.Reader, name string, args ...string) error {
+		if name != "tesseract" || !strings.HasSuffix(args[1], "img_1") || args[2] != "hocr" {
+			return fmt.Errorf("unexpected command: %s %v", name, args)
 		}
+		tessCalls.Add(1)
+		return os.WriteFile(args[1]+".hocr", []byte(`<span class="ocrx_word" title="bbox 10 10 50 25">fallback</span>`), 0600)
 	}
 	if err := a.run(context.Background(), 2); err != nil {
 		t.Fatal(err)
 	}
-	if tessCalls.Load() != 1 || gsCalls.Load() != 1 || !uploaded.Load() {
-		t.Fatalf("tesseract=%d gs=%d uploaded=%v", tessCalls.Load(), gsCalls.Load(), uploaded.Load())
+	if tessCalls.Load() != 1 || !uploaded.Load() {
+		t.Fatalf("tesseract=%d uploaded=%v", tessCalls.Load(), uploaded.Load())
 	}
+
 }
 
 func TestHocrLinks(t *testing.T) {
