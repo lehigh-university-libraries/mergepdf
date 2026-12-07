@@ -16,8 +16,8 @@ import (
 )
 
 // createPDF embeds each image and places an invisible, searchable text layer
-// over each hOCR word. Coordinates use 300 dpi, matching the old renderer.
-func createPDF(dir, output, title string, count int) error {
+// over each hOCR word. Coordinates use the requested output resolution.
+func createPDF(dir, output, title string, count, dpi int) error {
 	pdf := fpdf.New("P", "pt", "A4", "")
 	pdf.SetTitle(title, true)
 	pdf.SetAutoPageBreak(false, 0)
@@ -32,7 +32,7 @@ func createPDF(dir, output, title string, count int) error {
 		if err != nil {
 			return err
 		}
-		const scale = 72.0 / 300.0
+		scale := 72.0 / float64(dpi)
 		w, h := float64(cfg.Width)*scale, float64(cfg.Height)*scale
 		pdf.AddPageFormat("P", fpdf.SizeType{Wd: w, Ht: h})
 		pdf.RegisterImageOptionsReader(base, fpdf.ImageOptions{ImageType: "JPG"}, bytes.NewReader(data))

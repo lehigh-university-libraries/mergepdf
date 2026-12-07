@@ -35,8 +35,14 @@ func TestSearchableUnicodeAndAlignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := filepath.Join(dir, "out.pdf")
-	if err = createPDF(dir, output, "test", 1); err != nil {
+	if err = createPDF(dir, output, "test", 1, 70); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("pdfinfo"); err == nil {
+		info, err := exec.Command("pdfinfo", output).CombinedOutput()
+		if err != nil || !bytes.Contains(info, []byte("205.71 x 102.86 pts")) {
+			t.Fatalf("unexpected page size: %v: %s", err, info)
+		}
 	}
 	out, err := exec.Command("pdftotext", "-bbox", output, "-").CombinedOutput()
 	if err != nil {
@@ -52,7 +58,7 @@ func TestSearchableUnicodeAndAlignment(t *testing.T) {
 		t.Fatalf("missing coordinates: %s", out)
 	}
 	x, err := strconv.ParseFloat(string(match[1]), 64)
-	if err != nil || math.Abs(x-2.4) > 0.1 {
+	if err != nil || math.Abs(x-72.0/7.0) > 0.1 {
 		t.Fatalf("word x = %v: %s", x, out)
 	}
 }
@@ -70,7 +76,7 @@ func TestUnsupportedSupplementaryUnicode(t *testing.T) {
 	if err := os.WriteFile(base+".hocr", []byte(`<span class="ocrx_word" title="bbox 0 0 10 10">𐀀</span>`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := createPDF(dir, filepath.Join(dir, "out.pdf"), "test", 1); err == nil {
+	if err := createPDF(dir, filepath.Join(dir, "out.pdf"), "test", 1, 70); err == nil {
 		t.Fatal("expected unsupported character error")
 	}
 }

@@ -56,7 +56,7 @@ func TestMixedManifest(t *testing.T) {
 	defer server.Close()
 	node, _ := url.Parse(server.URL + "/node/123")
 	var tessCalls atomic.Int32
-	a := application{client: server.Client(), node: node, auth: "test-token", temp: t.TempDir(), scheme: "private", maxWidth: 2000}
+	a := application{client: server.Client(), node: node, auth: "test-token", temp: t.TempDir(), scheme: "private", maxWidth: 2000, pdfDPI: 70}
 	a.command = func(_ context.Context, _ io.Reader, name string, args ...string) error {
 		if name != "tesseract" || !strings.HasSuffix(args[1], "img_1") || args[2] != "hocr" {
 			return fmt.Errorf("unexpected command: %s %v", name, args)

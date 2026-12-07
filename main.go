@@ -67,7 +67,7 @@ type application struct {
 	client             *http.Client
 	node               *url.URL
 	auth, temp, scheme string
-	maxWidth           int
+	maxWidth, pdfDPI   int
 	command            func(context.Context, io.Reader, string, ...string) error
 }
 
@@ -210,7 +210,7 @@ func (a *application) run(ctx context.Context, threads int) error {
 		return fmt.Errorf("node has no title")
 	}
 	output := filepath.Join(a.temp, "ocr.pdf")
-	if err = createPDF(a.temp, output, node.Title[0].Value, len(pages)); err != nil {
+	if err = createPDF(a.temp, output, node.Title[0].Value, len(pages), a.pdfDPI); err != nil {
 		return err
 	}
 
@@ -282,6 +282,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	dpi, err := positiveEnv("PDF_DPI", 70)
+	if err != nil {
+		return err
+	}
 	temp, err := os.MkdirTemp("", "mergepdf-")
 	if err != nil {
 		return err
@@ -300,7 +304,7 @@ func run() error {
 	if scheme == "" {
 		scheme = "private"
 	}
-	a := application{client: client, node: node, auth: os.Getenv("SCYLLARIDAE_AUTH"), temp: temp, scheme: scheme, maxWidth: width, command: runCommand}
+	a := application{client: client, node: node, auth: os.Getenv("SCYLLARIDAE_AUTH"), temp: temp, scheme: scheme, maxWidth: width, pdfDPI: dpi, command: runCommand}
 	return a.run(context.Background(), threads)
 }
 
