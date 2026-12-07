@@ -80,3 +80,32 @@ func TestUnsupportedSupplementaryUnicode(t *testing.T) {
 		t.Fatal("expected unsupported character error")
 	}
 }
+
+func TestAdjacentWordsRemainSeparated(t *testing.T) {
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext is not installed")
+	}
+	var img bytes.Buffer
+	if err := jpeg.Encode(&img, image.NewRGBA(image.Rect(0, 0, 600, 200)), nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	base := filepath.Join(dir, "img_0")
+	if err := os.WriteFile(base+".jpg", img.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	input := `<span class='ocr_line' title='bbox 327 104 519 181'><span class='ocrx_word' title='bbox 327 104 423 181'>for</span> <span class='ocrx_word' title='bbox 423 104 519 181'>what</span> </span>`
+	if err := os.WriteFile(base+".hocr", []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "output.pdf")
+	if err := createPDF(dir, output, "test", 1, 150); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{output, "-"}, {"-raw", output, "-"}} {
+		out, err := exec.Command("pdftotext", args...).CombinedOutput()
+		if err != nil || !bytes.Contains(out, []byte("for what")) {
+			t.Errorf("%v: text = %q, error = %v", args, out, err)
+		}
+	}
+}

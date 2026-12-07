@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/go-pdf/fpdf"
 	"golang.org/x/image/font/gofont/goregular"
@@ -88,6 +89,16 @@ func createPDF(dir, output, title string, count, dpi int) error {
 								}
 							}
 							pdf.SetFont("Go", "", height)
+							// Fit hOCR's separator within the word box so it does not
+							// overlap the next word when their boxes touch.
+							if next := n.NextSibling; next != nil && next.Type == html.TextNode && len(next.Data) > 0 {
+								for _, r := range next.Data {
+									if unicode.IsSpace(r) {
+										text += " "
+									}
+									break
+								}
+							}
 							natural := pdf.GetStringWidth(text)
 							if natural > 0 {
 								pdf.TransformBegin()
