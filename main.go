@@ -282,7 +282,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	dpi, err := positiveEnv("PDF_DPI", 150)
+	dpi, err := positiveEnv("PDF_DPI", 300)
 	if err != nil {
 		return err
 	}
