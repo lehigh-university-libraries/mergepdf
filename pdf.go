@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/go-pdf/fpdf"
+	"codeberg.org/go-pdf/fpdf"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/net/html"
 )
@@ -66,7 +66,10 @@ func createPDF(ctx context.Context, dir, output, title string, count, dpi int) e
 			return err
 		}
 	}
-	return writer.finish()
+	if err := writer.finish(); err != nil {
+		return err
+	}
+	return writer.Close()
 }
 
 func containsClass(value, class string) bool {

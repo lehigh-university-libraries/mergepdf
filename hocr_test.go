@@ -131,6 +131,13 @@ func TestMultiplePages(t *testing.T) {
 	if err := createPDF(context.Background(), dir, output, "Book", 2, 150); err != nil {
 		t.Fatal(err)
 	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if catalogs, producers := bytes.Count(data, []byte("/Type /Catalog")), bytes.Count(data, []byte("/Producer")); catalogs != 1 || producers != 1 {
+		t.Fatalf("catalogs = %d, producer entries = %d", catalogs, producers)
+	}
 	if _, err := exec.LookPath("pdfinfo"); err == nil {
 		data, err := exec.Command("pdfinfo", output).CombinedOutput()
 		if err != nil || !regexp.MustCompile(`Pages:\s+2`).Match(data) {

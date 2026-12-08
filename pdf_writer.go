@@ -20,6 +20,7 @@ type pdfWriter struct {
 
 var pdfRef = regexp.MustCompile(`\b(\d+) 0 R\b`)
 var pdfInfo = regexp.MustCompile(`/Info (\d+) 0 R`)
+var pdfRoot = regexp.MustCompile(`/Root (\d+) 0 R`)
 
 func newPDFWriter(name string) (*pdfWriter, error) {
 	f, err := os.Create(name)
@@ -74,25 +75,46 @@ func (w *pdfWriter) addPage(data []byte) error {
 			return fmt.Errorf("invalid PDF object offset")
 		}
 	}
-	// Object 1 is the page tree; all page trees share the new root.
-	base := len(w.offsets) - 2
+	// Object 1 is the page tree. Keep the first Info dictionary and discard
+	// each page's unused catalog and subsequent Info dictionaries.
+	rootMatch := pdfRoot.FindSubmatch(data[xref:])
+	if len(rootMatch) != 2 {
+		return fmt.Errorf("missing PDF catalog")
+	}
+	root, err := strconv.Atoi(string(rootMatch[1]))
+	if err != nil || root < 2 || root >= count {
+		return fmt.Errorf("invalid PDF catalog")
+	}
+	info := 0
+	if match := pdfInfo.FindSubmatch(data[xref:]); len(match) == 2 {
+		info, err = strconv.Atoi(string(match[1]))
+		if err != nil || info < 2 || info >= count {
+			return fmt.Errorf("invalid PDF info")
+		}
+	}
+	ids := make([]int, count)
+	ids[1] = 1
 	for i := 2; i < count; i++ {
+		if i == root || (i == info && w.info != 0) {
+			continue
+		}
+		ids[i] = len(w.offsets)
 		w.offsets = append(w.offsets, 0)
 	}
-	mapped := func(n int) int {
-		if n == 1 {
-			return 1
-		}
-		return base + n
+	if w.info == 0 && info != 0 {
+		w.info = ids[info]
 	}
-	if w.info == 0 {
-		if match := pdfInfo.FindSubmatch(data[xref:]); len(match) == 2 {
-			n, _ := strconv.Atoi(string(match[1]))
-			w.info = mapped(n)
+	mapped := func(n int) int {
+		if n < 0 || n >= len(ids) {
+			return 0
 		}
+		return ids[n]
 	}
 	found := false
 	for i := 2; i < count; i++ {
+		if ids[i] == 0 {
+			continue
+		}
 		start := offsets[i]
 		end := xref
 		for j := 1; j < count; j++ {
@@ -115,11 +137,18 @@ func (w *pdfWriter) addPage(data []byte) error {
 		if stream < 0 {
 			stream = len(body)
 		}
+		invalidRef := false
 		prefix := pdfRef.ReplaceAllFunc(body[:stream], func(ref []byte) []byte {
 			m := pdfRef.FindSubmatch(ref)
 			n, _ := strconv.Atoi(string(m[1]))
+			if mapped(n) == 0 {
+				invalidRef = true
+			}
 			return []byte(fmt.Sprintf("%d 0 R", mapped(n)))
 		})
+		if invalidRef {
+			return fmt.Errorf("PDF object references discarded or invalid object")
+		}
 		rewritten := append(prefix, body[stream:]...)
 		if err := w.object(mapped(i), rewritten); err != nil {
 			return err

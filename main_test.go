@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -223,5 +225,132 @@ func TestPreserveHOCRMetadata(t *testing.T) {
 	data, err := prepareHOCR([]byte(`<span title="baseline 0 1; bbox 0 0 20 20; x_wconf 95">word</span>`), img.Bytes(), 20, 20)
 	if err != nil || !strings.Contains(string(data), "baseline 0 1; bbox 0 0 10 10; x_wconf 95") {
 		t.Fatalf("%s: %v", data, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestGetAttemptDeadlineAndPermanentError(t *testing.T) {
+	var calls int
+	node, _ := url.Parse("https://example.test/node/1")
+	a := application{node: node, client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) < 110*time.Second || time.Until(deadline) > 2*time.Minute {
+			t.Errorf("GET deadline = %v, %v", deadline, ok)
+		}
+		return nil, errors.New("permanent failure")
+	})}}
+	if _, err := a.retry(context.Background(), http.MethodGet, "https://example.test/image", nil, nil); err == nil || calls != 1 {
+		t.Fatalf("error %v, calls %d", err, calls)
+	}
+}
+
+func TestUploadRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var final atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/redirect" {
+					http.Redirect(w, r, "/destination", status)
+					return
+				}
+				data, _ := io.ReadAll(r.Body)
+				if r.Method != http.MethodPut || string(data) != "payload" || r.ContentLength != 7 {
+					t.Errorf("method %s length %d body %q", r.Method, r.ContentLength, data)
+				}
+				final.Store(true)
+			}))
+			defer server.Close()
+			node, _ := url.Parse(server.URL + "/node/1")
+			a := application{client: server.Client(), node: node}
+			file, err := os.CreateTemp(t.TempDir(), "upload")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if _, err = file.WriteString("payload"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = a.retry(context.Background(), http.MethodPut, server.URL+"/redirect", file, nil); err != nil || !final.Load() {
+				t.Fatalf("error %v, reached destination %v", err, final.Load())
+			}
+		})
+	}
+}
+
+func TestImageSizeAndVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, service, suffix string
+		width, height         int
+	}{
+		{"v2 small", `"@id":"%s/image","@context":"http://iiif.io/api/image/2/context.json"`, "/full/full/0/default.jpg", 100, 100},
+		{"v3 context", `"@id":"%s/image","@context":"http://iiif.io/api/image/3/context.json"`, "/full/max/0/default.jpg", 100, 100},
+		{"v3 type", `"id":"%s/image","type":"ImageService3"`, "/full/max/0/default.jpg", 100, 100},
+		{"v3 endpoint with v2 context", `"@id":"%s/iiif/3/image","@context":"http://iiif.io/api/image/2/context.json"`, "/full/max/0/default.jpg", 100, 100},
+		{"tall image", `"@id":"%s/image"`, "/full/!2000,2000/0/default.jpg", 100, 5000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var path string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path; _, _ = w.Write([]byte("image")) }))
+			defer server.Close()
+			var c canvas
+			data := fmt.Sprintf(`{"width":%d,"height":%d,"images":[{"resource":{"service":{%s}}}]}`, tc.width, tc.height, fmt.Sprintf(tc.service, server.URL))
+			if err := json.Unmarshal([]byte(data), &c); err != nil {
+				t.Fatal(err)
+			}
+			node, _ := url.Parse(server.URL + "/node/1")
+			a := application{client: server.Client(), node: node, temp: t.TempDir(), maxWidth: 2000, command: func(context.Context, io.Reader, string, ...string) error { return nil }}
+			if err := a.page(context.Background(), c, 0); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(path, tc.suffix) {
+				t.Errorf("path %q, want suffix %q", path, tc.suffix)
+			}
+		})
+	}
+}
+
+func TestPreflightFailureBeforeImages(t *testing.T) {
+	for _, failure := range []string{"title", "term"} {
+		t.Run(failure, func(t *testing.T) {
+			var images atomic.Int32
+			var server *httptest.Server
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/node/1/book-manifest":
+					fmt.Fprintf(w, `{"sequences":[{"canvases":[{"width":10,"height":10,"images":[{"resource":{"service":{"@id":%q}}}],"seeAlso":{"@id":%q,"format":"text/vnd.hocr+html"}}]}]}`, server.URL+"/image", server.URL+"/hocr")
+				case "/node/1":
+					if failure == "title" {
+						io.WriteString(w, `{"title":[]}`)
+					} else {
+						io.WriteString(w, `{"title":[{"value":"Book"}]}`)
+					}
+				case "/term_from_term_name":
+					io.WriteString(w, `[]`)
+				default:
+					images.Add(1)
+				}
+			}))
+			defer server.Close()
+			node, _ := url.Parse(server.URL + "/node/1")
+			a := application{client: server.Client(), node: node, temp: t.TempDir()}
+			if err := a.run(context.Background(), 2); err == nil || images.Load() != 0 {
+				t.Fatalf("error %v, image requests %d", err, images.Load())
+			}
+		})
+	}
+}
+
+func TestRunRejectsInvalidURLs(t *testing.T) {
+	old := os.Args
+	defer func() { os.Args = old }()
+	for _, address := range []string{"ftp://example.test/node/1", "https://user:pass@example.test/node/1", "https://example.test/node/1?q=1", "https://example.test/books/name"} {
+		os.Args = []string{"mergepdf", address}
+		if err := run(); err == nil || !strings.Contains(err.Error(), "invalid node URL") {
+			t.Errorf("%s: %v", address, err)
+		}
 	}
 }

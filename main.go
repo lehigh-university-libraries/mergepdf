@@ -107,6 +107,7 @@ func (a *application) request(ctx context.Context, method, address string, body 
 		}
 		req.ContentLength = info.Size()
 		req.Body = io.NopCloser(file)
+		req.GetBody = func() (io.ReadCloser, error) { return os.Open(file.Name()) }
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
@@ -133,7 +134,13 @@ func (a *application) retry(ctx context.Context, method, address string, body io
 		if body != nil {
 			reader = body
 		}
-		data, err = a.request(ctx, method, address, reader, headers)
+		attemptCtx := ctx
+		cancel := func() {}
+		if method == http.MethodGet {
+			attemptCtx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		}
+		data, err = a.request(attemptCtx, method, address, reader, headers)
+		cancel()
 		if err == nil {
 			return data, nil
 		}
@@ -143,7 +150,7 @@ func (a *application) retry(ctx context.Context, method, address string, body io
 			if status.status != 429 && (status.status < 500 || status.status >= 600) {
 				return nil, err
 			}
-		} else if !errors.As(err, &netErr) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		} else if !(errors.As(err, &netErr) && netErr.Timeout()) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 			return nil, err
 		}
 		if ctx.Err() != nil {
@@ -172,7 +179,7 @@ func (a *application) page(ctx context.Context, c canvas, i int) error {
 	size := "full"
 	if c.Width > a.maxWidth || c.Height > a.maxWidth {
 		size = fmt.Sprintf("!%d,%d", a.maxWidth, a.maxWidth)
-	} else if strings.Contains(string(service.Context), "/image/3/") || strings.HasPrefix(service.Type, "ImageService3") {
+	} else if strings.Contains(string(service.Context), "/image/3/") || strings.HasPrefix(service.Type, "ImageService3") || strings.Contains(imageURL, "/iiif/3/") {
 		size = "max"
 	}
 	imageURL = strings.TrimRight(imageURL, "/") + "/full/" + size + "/0/default.jpg"
@@ -208,7 +215,7 @@ func (a *application) run(ctx context.Context, threads int) error {
 		return fmt.Errorf("invalid node URL")
 	}
 	nodeURL := strings.TrimRight(a.node.String(), "/")
-	data, err := a.request(ctx, http.MethodGet, nodeURL+"/book-manifest", nil, nil)
+	data, err := a.retry(ctx, http.MethodGet, nodeURL+"/book-manifest", nil, nil)
 	if err != nil {
 		return err
 	}
@@ -240,7 +247,7 @@ func (a *application) run(ctx context.Context, threads int) error {
 			break
 		}
 	}
-	data, err = a.request(ctx, http.MethodGet, nodeURL+"?_format=json", nil, nil)
+	data, err = a.retry(ctx, http.MethodGet, nodeURL+"?_format=json", nil, nil)
 	if err != nil {
 		return err
 	}
@@ -260,7 +267,7 @@ func (a *application) run(ctx context.Context, threads int) error {
 	base.Path = nodePath.FindStringSubmatch(base.Path)[1]
 	base.RawQuery, base.Fragment = "", ""
 	term := strings.TrimRight(base.String(), "/") + "/term_from_term_name?vocab=islandora_media_use&name=Original+File&_format=json"
-	data, err = a.request(ctx, http.MethodGet, term, nil, nil)
+	data, err = a.retry(ctx, http.MethodGet, term, nil, nil)
 	if err != nil {
 		return err
 	}
