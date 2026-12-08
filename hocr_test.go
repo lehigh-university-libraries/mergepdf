@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"math"
@@ -35,7 +37,7 @@ func TestSearchableUnicodeAndAlignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := filepath.Join(dir, "out.pdf")
-	if err = createPDF(dir, output, "test", 1, 150); err != nil {
+	if err = createPDF(context.Background(), dir, output, "test", 1, 150); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := exec.LookPath("pdfinfo"); err == nil {
@@ -76,8 +78,8 @@ func TestUnsupportedSupplementaryUnicode(t *testing.T) {
 	if err := os.WriteFile(base+".hocr", []byte(`<span class="ocrx_word" title="bbox 0 0 10 10">𐀀</span>`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := createPDF(dir, filepath.Join(dir, "out.pdf"), "test", 1, 150); err == nil {
-		t.Fatal("expected unsupported character error")
+	if err := createPDF(context.Background(), dir, filepath.Join(dir, "out.pdf"), "test", 1, 150); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -99,13 +101,46 @@ func TestAdjacentWordsRemainSeparated(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := filepath.Join(dir, "output.pdf")
-	if err := createPDF(dir, output, "test", 1, 150); err != nil {
+	if err := createPDF(context.Background(), dir, output, "test", 1, 150); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{output, "-"}, {"-raw", output, "-"}} {
 		out, err := exec.Command("pdftotext", args...).CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("for what")) {
 			t.Errorf("%v: text = %q, error = %v", args, out, err)
+		}
+	}
+}
+
+func TestMultiplePages(t *testing.T) {
+	var img bytes.Buffer
+	if err := jpeg.Encode(&img, image.NewRGBA(image.Rect(0, 0, 100, 100)), nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for i, word := range []string{"First", "Second"} {
+		base := filepath.Join(dir, fmt.Sprintf("img_%d", i))
+		if err := os.WriteFile(base+".jpg", img.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(base+".hocr", []byte(fmt.Sprintf(`<span class="ocrx_word" title="bbox 0 0 80 50">%s</span>`, word)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := filepath.Join(dir, "book.pdf")
+	if err := createPDF(context.Background(), dir, output, "Book", 2, 150); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("pdfinfo"); err == nil {
+		data, err := exec.Command("pdfinfo", output).CombinedOutput()
+		if err != nil || !regexp.MustCompile(`Pages:\s+2`).Match(data) {
+			t.Fatalf("pdfinfo: %s %v", data, err)
+		}
+	}
+	if _, err := exec.LookPath("pdftotext"); err == nil {
+		data, err := exec.Command("pdftotext", output, "-").CombinedOutput()
+		if err != nil || !bytes.Contains(data, []byte("First")) || !bytes.Contains(data, []byte("Second")) {
+			t.Fatalf("pdftotext: %s %v", data, err)
 		}
 	}
 }
