@@ -23,6 +23,48 @@ import (
 	"time"
 )
 
+func TestAssemblePages(t *testing.T) {
+	var img bytes.Buffer
+	if err := jpeg.Encode(&img, image.NewRGBA(image.Rect(0, 0, 100, 100)), nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for i, word := range []string{"First", "Second"} {
+		base := filepath.Join(dir, fmt.Sprintf("img_%d", i))
+		if err := os.WriteFile(base+".jpg", img.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(base+".hocr", []byte(fmt.Sprintf(`<span class="ocrx_word" title="bbox 0 0 80 50">%s</span>`, word)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := filepath.Join(dir, "result.pdf")
+	oldArgs := os.Args
+	t.Cleanup(func() { os.Args = oldArgs })
+	os.Args = []string{"mergepdf", "--assemble", dir, output, "2"}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(output)
+	if err != nil || !bytes.HasPrefix(data, []byte("%PDF-")) {
+		t.Fatalf("invalid PDF: %v", err)
+	}
+	if _, err := exec.LookPath("pdftotext"); err == nil {
+		text, err := exec.Command("pdftotext", output, "-").CombinedOutput()
+		if err != nil || !strings.Contains(string(text), "First") || !strings.Contains(string(text), "Second") || strings.Index(string(text), "First") > strings.Index(string(text), "Second") {
+			t.Fatalf("incorrect page text or order: %q, %v", text, err)
+		}
+	}
+	os.Args[4] = "3"
+	if err := run(); err == nil {
+		t.Fatal("missing page was accepted")
+	}
+	after, err := os.ReadFile(output)
+	if err != nil || !bytes.Equal(after, data) {
+		t.Fatal("failed assembly changed the existing PDF")
+	}
+}
+
 func TestMixedManifest(t *testing.T) {
 	var img bytes.Buffer
 	if err := jpeg.Encode(&img, image.NewRGBA(image.Rect(0, 0, 200, 100)), nil); err != nil {

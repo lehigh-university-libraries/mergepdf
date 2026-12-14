@@ -1,6 +1,6 @@
 module github.com/lehigh-university-libraries/mergepdf
 
-go 1.27.4
+go 1.27.5
 
 require (
 	codeberg.org/go-pdf/fpdf v0.12.0

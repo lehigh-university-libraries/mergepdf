@@ -355,6 +355,35 @@ func positiveEnv(name string, fallback int) (int, error) {
 var nodePath = regexp.MustCompile(`^(.*)/node/(\d+)/?$`)
 
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "--assemble" {
+		if len(os.Args) != 5 {
+			return fmt.Errorf("usage: mergepdf --assemble PAGE_DIR OUTPUT_PDF PAGE_COUNT")
+		}
+		count, err := strconv.Atoi(os.Args[4])
+		if err != nil || count < 1 {
+			return fmt.Errorf("page count must be a positive integer")
+		}
+		dpi, err := positiveEnv("PDF_DPI", 300)
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		output := os.Args[3]
+		staged, err := os.CreateTemp(filepath.Dir(output), ".mergepdf-*.pdf")
+		if err != nil {
+			return err
+		}
+		stagedPath := staged.Name()
+		defer os.Remove(stagedPath)
+		if err := staged.Close(); err != nil {
+			return err
+		}
+		if err := createPDF(ctx, os.Args[2], stagedPath, "", count, dpi); err != nil {
+			return err
+		}
+		return os.Rename(stagedPath, output)
+	}
 	if len(os.Args) != 2 {
 		return fmt.Errorf("usage: mergepdf NODE_URL")
 	}
@@ -402,8 +431,21 @@ func run() error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--assemble-tar" {
+		dpi, err := positiveEnv("PDF_DPI", 300)
+		if err == nil {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			err = assembleArchive(ctx, os.Stdin, os.Stdout, dpi)
+		}
+		if err != nil {
+			log.Print(err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && (os.Args[1] == "-h" || os.Args[1] == "--help") {
-		fmt.Println("usage: mergepdf NODE_URL")
+		fmt.Println("usage: mergepdf NODE_URL\n       mergepdf --assemble PAGE_DIR OUTPUT_PDF PAGE_COUNT\n       mergepdf --assemble-tar < pages.tar > output.pdf")
 		return
 	}
 	if err := run(); err != nil {
