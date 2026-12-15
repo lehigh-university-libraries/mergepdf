@@ -26,3 +26,12 @@ contain the same files in strict page order: `img_0.jpg`, `img_0.hocr`,
 `img_1.jpg`, `img_1.hocr`, and so on. It accepts at most 1,000 pages and
 2 GiB of input. It stages the pages on disk and creates the entire PDF before
 writing the response.
+
+## Container image
+
+[Islandora isle-buildkit](https://github.com/Islandora-Devops/isle-buildkit/tree/dc1e1368ba46afe9d138c672b4f160c536effd98/images/mergepdf)
+packages the Linux AMD64 and ARM64 release binaries and maintains the
+Scyllaridae configuration. Use `islandora/mergepdf:reuse-hocr` for both workflows.
+The default configuration handles Islandora node requests. For a dedicated
+archive assembly service, set `SCYLLARIDAE_YML_PATH=/app/scyllaridae-assemble.yml`
+and POST the archive with content type `application/x-tar`.
